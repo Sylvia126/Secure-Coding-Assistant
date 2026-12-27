@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secure Coding Assistant</title>
+<style>
+:root{--bg:#f6f1e7;--panel:#fffdf8;--ink:#1d2b2a;--mute:#66726f;--line:#ddd4c2;--accent:#0f766e;--on:#fff;
+--Critical:#b42318;--High:#d4600c;--Medium:#b8860b;--Low:#2b6cb0}
+@media(prefers-color-scheme:dark){:root{--bg:#141c1b;--panel:#1c2726;--ink:#e8efed;--mute:#93a39f;--line:#324240;--accent:#2dd4bf;--on:#08201d;
+--Critical:#ff7b72;--High:#ffa657;--Medium:#e3b341;--Low:#79b8ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:20px;flex-wrap:wrap;padding:16px 24px;border-bottom:2px solid var(--line)}
+header div:first-child{flex:1;min-width:240px}h1{margin:0;font:700 24px Georgia,serif}header p{margin:2px 0 0;color:var(--mute)}
+#score{display:flex;align-items:center;gap:12px}
+#ring{--p:100;--c:var(--accent);width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--c) calc(var(--p)*1%),var(--line) 0)}
+#ring b{width:48px;height:48px;border-radius:50%;background:var(--bg);display:grid;place-items:center;font-size:20px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:12px 24px}
+.bar label{color:var(--mute);font-size:13px}
+button,select,.btn{font:inherit;padding:6px 12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;cursor:pointer}
+button.main{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
+.seg{display:inline-flex}.seg button{border-radius:0}.seg button:first-child{border-radius:6px 0 0 6px}.seg button:last-child{border-radius:0 6px 6px 0}
+.seg .on{background:var(--accent);color:var(--on)}
+main{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;padding:0 24px 24px}@media(max-width:900px){main{grid-template-columns:1fr}}
+.editor{display:flex;height:74vh;border:1px solid var(--line);background:var(--panel);border-radius:8px;overflow:hidden}
+pre,textarea{margin:0;padding:10px;font:13px/20px Consolas,"Courier New",monospace}
+#gutter{overflow:hidden;text-align:right;color:var(--mute);border-right:1px solid var(--line);min-width:56px;user-select:none}
+textarea{flex:1;border:0;resize:none;white-space:pre;background:transparent;color:var(--ink);outline:0}
+#results{height:74vh;overflow:auto;padding-right:4px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.chip{border-radius:999px;padding:3px 12px;font-size:13px}.chip.off{opacity:.45}
+.card{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--c);border-radius:8px;margin-bottom:10px}
+.card header{padding:10px 14px;border:0;cursor:pointer;gap:10px}.card .body{display:none;padding:0 14px 12px}.card.open .body{display:block}
+.tag{background:var(--c);color:var(--on);border-radius:4px;padding:0 8px;font-size:12px;font-weight:700}
+.card h3{margin:0;font-size:15px;flex:1}.card small{color:var(--mute)}
+.card pre{background:var(--bg);border-radius:6px;overflow:auto;white-space:pre-wrap}
+.card h4{margin:12px 0 2px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.card p{margin:2px 0}.pen{border-left:3px solid var(--Critical);padding-left:10px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.bad{outline:1px solid var(--Critical)}.good{outline:1px solid var(--accent)}
+.hello{background:var(--panel);border:1px dashed var(--line);border-radius:8px;padding:24px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+<div><h1>Secure Coding Assistant</h1><p>Write code, see the risk, learn the attack, apply the fix.</p></div>
+<div id="score"><div id="ring"><b>-</b></div><div><b id="grade">Security score</b><br><small id="msg">Scan some code to start</small></div></div>
+</header>
+<div class="bar">
+<label>Language <select id="lang"><option value="python">Python</option><option value="javascript">JavaScript</option><option value="c">C / C++</option></select></label>
+<label>Demo sample <select id="sample"><option value="">Choose a sample</option></select></label>
+<span class="seg" id="seg"><button data-v="vulnerable" class="on">Vulnerable</button><button data-v="fixed">Fixed</button></span>
+<button class="btn main" onclick="$('files').click()">Upload files or .zip</button>
+<button onclick="$('folder').click()">Upload project folder</button>
+<button id="report">Download report</button>
+<input type="file" id="files" multiple hidden><input type="file" id="folder" webkitdirectory hidden>
+</div>
+<main>
+<div class="editor"><pre id="gutter">&nbsp; 1</pre><textarea id="code" spellcheck="false" aria-label="Source code" placeholder="Type or paste code here. It is checked as you write."></textarea></div>
+<section id="results" aria-live="polite"></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const SEV=["Critical","High","Medium","Low"],WEIGHT={Critical:25,High:15,Medium:7,Low:3};
+const NEEDS={CODEI:"Add 'import ast' at the top.",DESER:"Add 'import json' at the top."};
+let last={findings:[],errors:[],files:0},timer,seq=0,hidden=new Set(),samples=[],current=null;
+function h(tag,text,parent,cls){const e=document.createElement(tag);e.textContent=text||"";if(cls)e.className=cls;if(parent)parent.append(e);return e}
+function counts(){return Object.fromEntries(SEV.map(s=>[s,last.findings.filter(f=>f.severity===s).length]))}
+function score(){return Math.max(0,100-last.findings.reduce((t,f)=>t+WEIGHT[f.severity],0))}
+function updateScore(scanned){
+  const s=score(),ring=$("ring");ring.style.setProperty("--p",scanned?s:100);
+  ring.style.setProperty("--c",s>=75?"var(--accent)":s>=40?"var(--Medium)":"var(--Critical)");
+  ring.firstChild.textContent=scanned?s:"-";
+  $("grade").textContent=scanned?"Grade "+(s>=90?"A":s>=75?"B":s>=60?"C":s>=40?"D":"F"):"Security score";
+  $("msg").textContent=!scanned?"Scan some code to start":last.findings.length?last.findings.length+" issue(s) found":"No issues matched our rules";
+}
+function jump(line){const t=$("code"),ls=t.value.split("\n");let a=0;for(let i=0;i<line-1;i++)a+=ls[i].length+1;
+  t.focus();t.setSelectionRange(a,a+(ls[line-1]||"").length);t.scrollTop=(line-4)*20;$("gutter").scrollTop=t.scrollTop}
+function applyFix(f){const ls=$("code").value.split("\n");ls[f.line-1]=f.fixed_line;$("code").value=ls.join("\n");gutter();scan()}
+function details(f){
+  let t="Attack: "+f.attack;
+  if(f.trace.length)t+="\n\nData flow:\n"+f.trace.map((s,i)=>(i?i===f.trace.length-1?"Danger":"Passes":"Starts")+" at line "+s.line+": "+s.code).join("\n");
+  return t+(f.example?"\n\nBefore: "+f.example[0]+"\nAfter:  "+f.example[1]:"");
+}
+function card(f,open){
+  const c=h("article","",null,"card"+(open?" open":""));c.style.setProperty("--c","var(--"+f.severity+")");
+  const top=h("header","",c);h("span",f.severity,top,"tag");h("h3",f.name,top);h("small",f.file+" : "+f.line,top);
+  top.onclick=()=>c.classList.toggle("open");
+  const b=h("div","",c,"body");h("pre",f.code,b);
+  h("h4","Why it is dangerous",b);h("p",f.why,b);
+  h("h4","Pentester view",b);h("p",f.attack,b,"pen");
+  if(f.trace.length){h("h4","Data flow",b);const ol=h("ol","",b);
+    f.trace.forEach((s,i)=>h("li",(i?i===f.trace.length-1?"Danger":"Passes through":"Input enters")+", line "+s.line+": "+s.code,ol))}
+  h("h4","How to fix it",b);h("p",f.fix,b);
+  if(f.example){const t=h("div","",b,"two");h("pre",f.example[0],t,"bad");h("pre",f.example[1],t,"good")}
+  h("p",f.cwe+" | OWASP "+f.owasp,b).style.color="var(--mute)";
+  const row=h("p","",b);
+  if(f.file==="editor"){const j=h("button","Show in editor",row);j.onclick=()=>jump(f.line);
+    if(f.fixed_line){const a=h("button","Apply quick fix",row,"main");a.style.marginLeft="8px";a.onclick=()=>applyFix(f);
+      if(NEEDS[f.rule])h("small","  "+NEEDS[f.rule],row)}}
+  return c;
+}
+function show(data){
+  last=data;const box=$("results");box.textContent="";updateScore(true);
+  const marks=new Set(data.findings.filter(f=>f.file==="editor").map(f=>f.line));
+  $("gutter").textContent=$("code").value.split("\n").map((_,i)=>(marks.has(i+1)?"\u25CF ":"\u00A0 ")+(i+1)).join("\n");
+  const chips=h("div","",box,"chips"),c=counts();
+  SEV.forEach(s=>{const k=h("button",s+" "+c[s],chips,"chip"+(hidden.has(s)?" off":""));k.style.cssText="background:var(--"+s+");color:var(--on);border:0";
+    k.onclick=()=>{hidden.has(s)?hidden.delete(s):hidden.add(s);show(last)}});
+  data.errors.forEach(e=>h("p",e,box));
+  if(!data.findings.length)h("div",data.errors.length?"Scan incomplete.":"No issues matched the rules. That does not prove the code is secure.",box,"hello");
+  data.findings.filter(f=>!hidden.has(f.severity)).sort((a,b)=>SEV.indexOf(a.severity)-SEV.indexOf(b.severity))
+    .forEach((f,i)=>box.append(card(f,i===0)));
+}
+async function send(url,options){
+  const mine=++seq;
+  try{const r=await fetch(url,options);if(!r.ok)throw new Error(r.status===413?"Upload is over 5 MB.":"Scan failed.");const d=await r.json();if(mine===seq)show(d)}
+  catch(e){if(mine===seq)show({findings:[],errors:[e.message],files:0})}
+}
+function scan(){send("/api/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:$("code").value,language:$("lang").value})})}
+function gutter(){$("gutter").textContent=$("code").value.split("\n").map((_,i)=>"\u00A0 "+(i+1)).join("\n");$("gutter").scrollTop=$("code").scrollTop}
+function langOf(n){n=n.toLowerCase();return/\.py$/.test(n)?"python":/\.(js|jsx|ts)$/.test(n)?"javascript":/\.(c|h|cpp|cc|hpp)$/.test(n)?"c":null}
+$("code").oninput=()=>{current=null;gutter();clearTimeout(timer);timer=setTimeout(scan,500)};
+$("code").onscroll=()=>$("gutter").scrollTop=$("code").scrollTop;
+$("lang").onchange=scan;
+function loadSample(v){if(!current)return;$("code").value=current[v];$("lang").value=current.language;
+  document.querySelectorAll("#seg button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));gutter();scan()}
+$("sample").onchange=e=>{current=samples[e.target.value]||null;loadSample("vulnerable")};
+document.querySelectorAll("#seg button").forEach(b=>b.onclick=()=>loadSample(b.dataset.v));
+function upload(list){
+  const files=list.filter(f=>/\.(py|js|jsx|ts|c|h|cpp|cc|hpp|zip)$/i.test(f.name)&&!/node_modules|\.git\//.test(f.webkitRelativePath||"")).slice(0,200);
+  if(!files.length){show({findings:[],errors:["No supported files found."],files:0});return}
+  if(files.length===1&&!/\.zip$/i.test(files[0].name)){
+    const r=new FileReader();r.onload=()=>{$("code").value=r.result;$("lang").value=langOf(files[0].name);gutter();scan()};r.readAsText(files[0]);return}
+  const form=new FormData();files.forEach(f=>form.append("files",f,f.webkitRelativePath||f.name));
+  send("/api/upload",{method:"POST",body:form});
+}
+$("files").onchange=e=>{upload([...e.target.files]);e.target.value=""};
+$("folder").onchange=e=>{upload([...e.target.files]);e.target.value=""};
+$("report").onclick=()=>{
+  const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const body=last.findings.map(f=>`<h3>${esc(f.severity)}: ${esc(f.name)}</h3><p>${esc(f.file)}, line ${f.line} (${f.cwe}, ${esc(f.owasp)})</p><pre>${esc(f.code)}</pre><p>${esc(f.why)}</p><pre>${esc(details(f))}</pre><p><b>Fix:</b> ${esc(f.fix)}</p>`).join("");
+  const html=`<meta charset="utf-8"><h1>Security report</h1><p>${new Date().toLocaleString()}. Files scanned: ${last.files}. Score ${score()}/100. ${SEV.map(s=>s+": "+counts()[s]).join(", ")}</p>${last.errors.map(e=>`<p>${esc(e)}</p>`).join("")}${body}`;
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([html],{type:"text/html"}));a.download="security-report.html";a.click();
+};
+fetch("/api/samples").then(r=>r.json()).then(d=>{samples=d.samples;samples.forEach((s,i)=>{const o=h("option",s.name,$("sample"));o.value=i})});
+h("div","",$("results"),"hello").append("Pick a demo sample, upload your code, or just start typing. Findings appear here with the attack, the data flow and a fix.");
+</script>
+</body>
+</html>
